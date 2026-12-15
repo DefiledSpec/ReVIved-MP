@@ -95,6 +95,22 @@ pub static PVP_IN: std::sync::Mutex<std::collections::BTreeMap<u8, (u8, u8)>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 /// A137: our player id on the server (0 = not joined).
 pub static LOCAL_ID: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// MyVived (PROTO 1): outgoing plugin RPCs from client scripts (`plugin`, `channel`, `payload`).
+pub static PLUGIN_RPCS_OUT: std::sync::Mutex<Vec<(String, String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+/// MyVived (PROTO 1): incoming plugin RPCs from the server (`plugin`, `channel`, `payload`).
+pub static PLUGIN_RPCS_IN: std::sync::Mutex<Vec<(String, String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+/// MyVived (PROTO 1): incoming replicated StateBag updates `(scope, target, key, value)`.
+pub static STATE_BAGS_IN: std::sync::Mutex<Vec<(u8, u16, String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+/// MyVived (PROTO 1): incoming built-in server-to-client plugin actions `(action, payload)`.
+pub static CLIENT_ACTIONS_IN: std::sync::Mutex<Vec<(u8, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+/// MyVived (PROTO 1): latest resource manifest notice `(http_port, token, hash)`.
+pub static RESOURCE_MANIFEST_IN: std::sync::Mutex<Option<(u16, [u8; 16], [u8; 32])>> = std::sync::Mutex::new(None);
+/// MyVived (Phase 2): resolved server IP set by `core::entry`, used by the HTTP resource downloader.
+pub static SERVER_IP: std::sync::Mutex<Option<std::net::IpAddr>> = std::sync::Mutex::new(None);
+/// MyVived (Phase 2 -> Phase 3): UI commands emitted by client Luau scripts for the NUI thread.
+pub static UI_COMMANDS_OUT: std::sync::Mutex<Vec<crate::plugins::UiCommand>> = std::sync::Mutex::new(Vec::new());
+/// MyVived (Phase 3 -> Phase 2): messages posted by WebView2 UIs back to client Luau `(plugin, channel, json)`.
+pub static UI_MESSAGES_IN: std::sync::Mutex<Vec<(String, String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
 pub static OBJECTS_OUT: std::sync::Mutex<Vec<(u32, [f32; 3], u8)>> = std::sync::Mutex::new(Vec::new());
 pub static OBJECTS_IN: std::sync::Mutex<Vec<(u32, [f32; 3], u8)>> = std::sync::Mutex::new(Vec::new());
 pub static AMBIENT_KILLS_OUT: std::sync::Mutex<Vec<(u16, u8)>> = std::sync::Mutex::new(Vec::new());

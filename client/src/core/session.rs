@@ -66,6 +66,8 @@ pub enum ToNet {
     VehicleLook { key: u16, items: Vec<u32> },
     /// A113: the title's weather here (every 5 s; the server uses the authority's).
     WorldWeather { prev: u32, next: u32, blend: f32 },
+    /// MyVived (PROTO 1): custom plugin RPC from client to server.
+    PluginRpc { plugin: String, channel: String, payload: Vec<u8> },
 }
 
 /// B99: how often the host reports its ambient entities, and the most per report.
@@ -429,6 +431,43 @@ impl Session {
                 crate::game::SERVER_CLOCK.store(n << 16 | u64::from(minutes % 1440), Relaxed);
                 None
             }
+            FromNet::Event(Event::PluginRpc { plugin, channel, payload }) => {
+                if let Ok(mut q) = crate::game::PLUGIN_RPCS_IN.lock() {
+                    if q.len() < 128 {
+                        q.push((plugin, channel, payload));
+                    }
+                }
+                None
+            }
+            FromNet::Event(Event::StateBag { scope, target, key, value }) => {
+                if let Ok(mut q) = crate::game::STATE_BAGS_IN.lock() {
+                    if q.len() < 256 {
+                        q.push((scope, target, key, value));
+                    }
+                }
+                None
+            }
+            FromNet::Event(Event::ClientAction { action, payload }) => {
+                if action == revived_net::proto::client_action::NOTIFY {
+                    if let Ok(text) = std::str::from_utf8(&payload) {
+                        if !text.is_empty() && self.join_alerts.len() < 16 {
+                            self.join_alerts.push(text.to_string());
+                        }
+                    }
+                }
+                if let Ok(mut q) = crate::game::CLIENT_ACTIONS_IN.lock() {
+                    if q.len() < 64 {
+                        q.push((action, payload));
+                    }
+                }
+                None
+            }
+            FromNet::Event(Event::ResourceManifest { http_port, token, hash }) => {
+                if let Ok(mut m) = crate::game::RESOURCE_MANIFEST_IN.lock() {
+                    *m = Some((http_port, token, hash));
+                }
+                None
+            }
             FromNet::Event(e) => Some(format!("event: {e:?}")),
             FromNet::Clock { offset_us, rtt_us } => {
                 self.offset_us = Some(offset_us);
@@ -538,6 +577,13 @@ impl Session {
                 let n = q.len().min(4);
                 for text in q.drain(..n) {
                     out.push(ToNet::Chat(text));
+                }
+            }
+            // MyVived (PROTO 1): outgoing plugin RPCs from client scripts.
+            if let Ok(mut q) = crate::game::PLUGIN_RPCS_OUT.lock() {
+                let n = q.len().min(8);
+                for (plugin, channel, payload) in q.drain(..n) {
+                    out.push(ToNet::PluginRpc { plugin, channel, payload });
                 }
             }
             if let Some(level) = crate::game::WANTED_OUT.lock().ok().and_then(|mut w| w.take()) {

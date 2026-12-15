@@ -145,6 +145,7 @@ pub fn run(
                 Ok(ToNet::AmbientOutfit { key, items }) => link.send_event(Event::AmbientOutfit { key, items }),
                 Ok(ToNet::AmbientKill { key, how }) => link.send_event(Event::AmbientKill { key, how }),
                 Ok(ToNet::WorldWeather { prev, next, blend }) => link.send_event(Event::WorldWeather { prev, next, blend }),
+                Ok(ToNet::PluginRpc { plugin, channel, payload }) => link.send_event(Event::PluginRpc { plugin, channel, payload }),
                 Ok(ToNet::AmbientCombat { key, weapon, target, flags, shots }) => link.send_event(Event::AmbientCombat { key, weapon, target, flags, shots }),
                 Ok(ToNet::Wanted(level)) => link.send_event(Event::Wanted { id: 0, level }),
                 Ok(ToNet::WorldObject { model, pos, state }) => link.send_event(Event::WorldObject { id: 0, model, pos, state }),

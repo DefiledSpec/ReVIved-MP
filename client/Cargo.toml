@@ -12,6 +12,9 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 revived-proto = { path = "../crates/revived-proto" }
 revived-net = { path = "../crates/revived-net" }
+revived-resources = { path = "../crates/revived-resources" }
+revived-script = { path = "../crates/revived-script" }
+serde_json = "1"
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
@@ -32,3 +35,4 @@ windows-sys = { version = "0.59", features = [
 
 [dev-dependencies]
 revived-server = { path = "../server" }
+tempfile = "3"

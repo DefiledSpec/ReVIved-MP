@@ -160,6 +160,9 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
             return 0;
         }
     };
+    if let Ok(mut ip) = crate::game::SERVER_IP.lock() {
+        *ip = Some(server.ip());
+    }
 
     // Wait for the title image (larp maps it a few hundred ms after loading mods; A65).
     let wait = Instant::now();

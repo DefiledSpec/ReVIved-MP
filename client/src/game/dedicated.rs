@@ -21,6 +21,8 @@ mod record;
 mod objects;
 #[path = "trainer.rs"]
 mod trainer;
+#[path = "plugin_bridge.rs"]
+mod plugin_bridge;
 use viper_rt::{
     command::{self as cmd, Args, Handle},
     engine,
@@ -653,6 +655,8 @@ struct World {
     menu: super::menu::Menu,
     /// A137: the trainer behind the F8 menu, and PvP on other players' bodies.
     trainer: trainer::Trainer,
+    /// MyVived (Phase 2): sandboxed client Luau plugin host, HTTP resource sync and built-in ClientActions.
+    plugin_rt: plugin_bridge::PluginRuntime,
     menu_text: String,
     /// A143: what `root.menu2` shows now (head, rows).
     panel_shown: (String, String),
@@ -2490,6 +2494,8 @@ impl World {
         if local_ok {
             self.trainer_tick(local, peers);
         }
+        // MyVived (Phase 2): sync server resources, run built-in ClientActions and tick sandboxed client plugins.
+        self.plugin_tick(local, local_ok, peers);
         let marks: Vec<super::blips::BlipPeer<'_>> = peers
             .iter()
             .map(|p| super::blips::BlipPeer {
