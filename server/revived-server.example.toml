@@ -8,3 +8,5 @@ exe_sha256 = ""             # 64 hex digits: only clients with this larp.exe may
 clock_start = 720           # game clock at start, minutes since midnight (720 = noon)
 seconds_per_minute = 2.0    # real seconds per game minute
 weather = 0                 # weather type hash for joiners; 0 = don't touch the weather
+plugins_dir = ""            # folder of Lua plugins (e.g. "plugins"); empty = off
+http_port = 0               # TCP port for client resource downloads (Phase 2); 0 = off

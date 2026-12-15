@@ -6,6 +6,7 @@
 pub mod ambient;
 pub mod combat;
 pub mod config;
+pub mod plugins;
 pub mod pvp;
 pub mod record;
 
@@ -80,6 +81,8 @@ struct Player {
     wanted: combat::Bucket,
     /// A123: world object states (broken, looted) this player may report.
     objects: combat::Bucket,
+    /// MyVived: rate-limit bucket for incoming `Event::PluginRpc` from this player.
+    plugin_rpcs: combat::Bucket,
     /// A137: the ReVIved version this player's Hello gave (events newer than it are not sent to it).
     version: [u16; 3],
     /// A137: the PvP state of each player as last sent to this one (id -> (flags, team)).
@@ -119,6 +122,8 @@ pub enum LogLine {
     Chat { id: u8, text: String },
     /// A118: player `id` now gets the ambient world from `source` (its own id: it hosts its area; 0: nobody).
     AmbientSource { id: u8, source: u8 },
+    /// MyVived: diagnostic or `print(...)` line from the Luau plugin host.
+    Plugin(String),
 }
 
 pub struct Server {
@@ -148,6 +153,10 @@ pub struct Server {
     pub ambient: ambient::Ambient,
     /// B129: the PvP rule and each player's passive mode (pvp.rs).
     pub pvp: pvp::Pvp,
+    /// MyVived: Luau plugin host and replicated StateBag store.
+    pub plugins: plugins::PluginHost,
+    /// MyVived: per-server-run session token sent in `Event::ResourceManifest`.
+    resource_token: [u8; 16],
 }
 
 fn random_u64() -> u64 {
@@ -161,6 +170,24 @@ impl Server {
     /// `version` is this server's ReVIved version; clients must match its first two numbers.
     pub fn new(cfg: Config, version: [u16; 3]) -> Self {
         let rule = cfg.pvp;
+        let mut log = Vec::new();
+        let plugins = if cfg.plugins_dir.is_empty() {
+            plugins::PluginHost::empty(cfg.roles.clone()).expect("luau vm init")
+        } else {
+            match plugins::PluginHost::load_dir(std::path::Path::new(&cfg.plugins_dir), cfg.roles.clone()) {
+                Ok(h) => h,
+                Err(e) => {
+                    log.push(LogLine::Plugin(format!("failed to load plugins_dir {:?}: {e}", cfg.plugins_dir)));
+                    plugins::PluginHost::empty(cfg.roles.clone()).expect("luau vm init")
+                }
+            }
+        };
+        for line in plugins.drain_logs() {
+            log.push(LogLine::Plugin(line));
+        }
+        let mut resource_token = [0u8; 16];
+        resource_token[..8].copy_from_slice(&random_u64().to_le_bytes());
+        resource_token[8..].copy_from_slice(&random_u64().to_le_bytes());
         Self {
             cfg,
             version,
@@ -170,7 +197,7 @@ impl Server {
             last_clock_us: 0,
             last_pvp_us: 0,
             started_us: 0,
-            log: Vec::new(),
+            log,
             dropped_events: 0,
             weather_now: None,
             objects: std::collections::BTreeMap::new(),
@@ -178,6 +205,69 @@ impl Server {
             combat: combat::CombatStats::default(),
             ambient: ambient::Ambient::default(),
             pvp: pvp::Pvp::new(rule),
+            plugins,
+            resource_token,
+        }
+    }
+
+    pub fn resource_token(&self) -> [u8; 16] {
+        self.resource_token
+    }
+
+    pub fn resource_registry(&self) -> &revived_resources::ResourceRegistry {
+        &self.plugins.registry
+    }
+
+    fn sync_plugins(&self, now_us: u64) {
+        let snaps = self
+            .players
+            .values()
+            .map(|p| {
+                (
+                    p.id,
+                    plugins::PlayerSnap {
+                        id: p.id,
+                        name: p.name.clone(),
+                        pos: p.state.map(|(_, s)| s.pos),
+                        role: self.cfg.roles.role_of(&p.name),
+                    },
+                )
+            })
+            .collect();
+        self.plugins.sync_context(now_us, snaps);
+    }
+
+    fn apply_plugin_effects(&mut self) {
+        for line in self.plugins.drain_logs() {
+            self.log.push(LogLine::Plugin(line));
+        }
+        for eff in self.plugins.drain_effects() {
+            match eff {
+                plugins::PluginEffect::ChatTo { target, text } => {
+                    if let Some(p) = self.players.get_mut(&target) {
+                        p.conn.send_event(Event::Chat { id: 0, text });
+                    }
+                }
+                plugins::PluginEffect::BroadcastChat { text, except } => {
+                    self.broadcast(Event::Chat { id: 0, text }, except);
+                }
+                plugins::PluginEffect::RpcTo { target, plugin, channel, payload } => {
+                    if let Some(p) = self.players.get_mut(&target) {
+                        p.conn.send_event(Event::PluginRpc { plugin, channel, payload });
+                    }
+                }
+                plugins::PluginEffect::BroadcastRpc { plugin, channel, payload, except } => {
+                    self.broadcast(Event::PluginRpc { plugin, channel, payload }, except);
+                }
+                plugins::PluginEffect::ActionTo { target, action, payload } => {
+                    if let Some(p) = self.players.get_mut(&target) {
+                        p.conn.send_event(Event::ClientAction { action, payload });
+                    }
+                }
+                plugins::PluginEffect::StateChanged { scope, target, key, value } => {
+                    self.broadcast(Event::StateBag { scope, target, key, value }, None);
+                }
+            }
         }
     }
 
@@ -259,9 +349,31 @@ impl Server {
                             }
                             continue;
                         }
+                        self.sync_plugins(now_us);
+                        if self.plugins.on_command(id, &text) {
+                            self.apply_plugin_effects();
+                            continue;
+                        }
+                    }
+                    self.sync_plugins(now_us);
+                    let allow = self.plugins.on_chat(id, &text);
+                    self.apply_plugin_effects();
+                    if !allow {
+                        continue;
                     }
                     self.log.push(LogLine::Chat { id, text: text.clone() });
                     self.broadcast(Event::Chat { id, text }, Some(id));
+                }
+                Event::PluginRpc { plugin, channel, payload } => {
+                    const RPC_RATE: f64 = 30.0;
+                    const RPC_BURST: f64 = 60.0;
+                    if self.players.get_mut(&id).is_some_and(|p| p.plugin_rpcs.take(now_us, RPC_RATE, RPC_BURST)) {
+                        self.sync_plugins(now_us);
+                        self.plugins.on_client_rpc(id, &plugin, &channel, &payload);
+                        self.apply_plugin_effects();
+                    } else {
+                        self.dropped_events += 1;
+                    }
                 }
                 // A77: relayed as is, with the sender's id.
                 // B102: and kept for players who join later.
@@ -484,6 +596,7 @@ impl Server {
                     let mut backlog = self.queue_outfits(&mut conn, id);
                     // B124: a restarted game is a fresh world: its broken and looted objects again.
                     self.prepend_objects(&mut backlog);
+                    self.queue_plugin_join_state(&mut conn);
                     let roster = self.roster_for(id);
                     let pl = self.players.get_mut(&id).unwrap();
                     pl.conn = conn;
@@ -546,13 +659,30 @@ impl Server {
         }
         let mut backlog = self.queue_outfits(&mut conn, id);
         self.prepend_objects(&mut backlog);
+        self.queue_plugin_join_state(&mut conn);
         self.broadcast(Event::Join { id, name: name.clone() }, None);
         let roster = self.roster_for(id);
-        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster, backlog, ambient_combat: combat::Bucket::new(combat::AMBIENT_COMBAT_BURST), wanted: combat::Bucket::new(combat::WANTED_BURST), objects: combat::Bucket::new(combat::OBJECT_BURST), version, pvp_known: BTreeMap::new() });
+        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster, backlog, ambient_combat: combat::Bucket::new(combat::AMBIENT_COMBAT_BURST), wanted: combat::Bucket::new(combat::WANTED_BURST), objects: combat::Bucket::new(combat::OBJECT_BURST), plugin_rpcs: combat::Bucket::new(60.0), version, pvp_known: BTreeMap::new() });
         self.by_addr.insert(from, id);
         self.pvp.join(&name, now_us);
         self.log.push(LogLine::Joined { id, name, addr: from });
+        self.sync_plugins(now_us);
+        self.plugins.on_join(id);
+        self.apply_plugin_effects();
         out.push(self.welcome(id, now_us));
+    }
+
+    fn queue_plugin_join_state(&self, conn: &mut Connection) {
+        if self.cfg.http_port > 0 && self.plugins.registry.has_client_assets() {
+            conn.send_event(Event::ResourceManifest {
+                http_port: self.cfg.http_port,
+                token: self.resource_token,
+                hash: self.plugins.registry.manifest_hash,
+            });
+        }
+        for (scope, target, key, value) in self.plugins.all_state_bags() {
+            conn.send_event(Event::StateBag { scope, target, key, value });
+        }
     }
 
     /// B102: the outfits everyone else has sent so far, queued (reliable) on a new or restarted
@@ -710,6 +840,10 @@ impl Server {
     }
 
     fn remove(&mut self, id: u8, why: &'static str, now_us: u64) {
+        if self.players.contains_key(&id) {
+            self.sync_plugins(now_us);
+            self.plugins.on_leave(id, why);
+        }
         if let Some(p) = self.players.remove(&id) {
             self.by_addr.remove(&p.addr);
             self.pvp.leave(&p.name, now_us);
@@ -717,6 +851,8 @@ impl Server {
             self.broadcast(Event::Leave { id }, None);
             let changed = self.ambient.remove(id);
             self.tell_sources(&changed);
+            self.plugins.clear_player_state(id);
+            self.apply_plugin_effects();
         }
     }
 
@@ -771,6 +907,9 @@ impl Server {
             let minutes = self.clock_minutes(now_us);
             self.broadcast(Event::Clock { minutes }, None);
         }
+        self.sync_plugins(now_us);
+        self.plugins.tick_timers(now_us);
+        self.apply_plugin_effects();
         let states: Vec<(u8, u64, PlayerState)> =
             self.players.values().filter_map(|p| p.state.map(|(t, s)| (p.id, t, s))).collect();
         let mut out = Vec::with_capacity(self.players.len());

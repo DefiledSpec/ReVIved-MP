@@ -8,3 +8,9 @@ description = "ReVIved UDP relay and session owner"
 
 [dependencies]
 revived-net = { path = "../crates/revived-net" }
+revived-resources = { path = "../crates/revived-resources" }
+revived-script = { path = "../crates/revived-script" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

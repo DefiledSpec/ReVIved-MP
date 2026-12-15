@@ -56,6 +56,10 @@ pub struct Config {
     pub lobby: u8,
     /// B127 (P3.1): who has which role, and each role's permission nodes.
     pub roles: perms::RolesConfig,
+    /// MyVived: directory containing plugin folders (`plugins/*/plugin.toml` or `server.lua`). Empty = disabled.
+    pub plugins_dir: String,
+    /// MyVived: TCP port for HTTP resource downloads (0 = disabled).
+    pub http_port: u16,
 }
 
 impl Default for Config {
@@ -78,6 +82,8 @@ impl Default for Config {
             tags: Vec::new(),
             lobby: 0,
             roles: perms::RolesConfig::default(),
+            plugins_dir: String::new(),
+            http_port: 0,
         }
     }
 }
@@ -208,6 +214,8 @@ impl Config {
                         _ => return Err(err(format!("ambient: expected true or false, got {v:?}"))),
                     }
                 }
+                "plugins_dir" => c.plugins_dir = string()?,
+                "http_port" => c.http_port = num(k, v, line)?,
                 k if perms::RolesConfig::is_key(k) => {
                     c.roles.set(k, &string()?).map_err(err)?;
                 }

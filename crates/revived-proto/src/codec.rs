@@ -72,6 +72,12 @@ impl Writer {
         self.u8(end as u8);
         self.bytes(&s.as_bytes()[..end]);
     }
+    /// u16 length + raw bytes. Longer slices are truncated to `max` bytes.
+    pub fn blob(&mut self, data: &[u8], max: usize) {
+        let n = data.len().min(max).min(u16::MAX as usize);
+        self.u16(n as u16);
+        self.bytes(&data[..n]);
+    }
 }
 
 pub struct Reader<'a> {
@@ -135,5 +141,12 @@ impl<'a> Reader<'a> {
         }
         let b = self.take(n)?;
         String::from_utf8(b.to_vec()).map_err(|_| Error::BadValue("utf-8"))
+    }
+    pub fn blob(&mut self, max: usize) -> Result<Vec<u8>> {
+        let n = self.u16()? as usize;
+        if n > max {
+            return Err(Error::BadValue("blob too long"));
+        }
+        Ok(self.take(n)?.to_vec())
     }
 }

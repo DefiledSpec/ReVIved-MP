@@ -1,8 +1,8 @@
-# ReVIved wire protocol v0 (owner Agent B, B90)
+# ReVIved wire protocol v1 (MyVived fork; base v0 by Agent B, B90)
 
 Implemented in `crates/revived-proto` (encoding) and `crates/revived-net` (acks, reliable events,
-clock sync, interpolation). Any wire change bumps `PROTO` (`revived_proto::PROTO`) in the same commit
-as this file. Client and server refuse a different `PROTO`.
+clock sync, interpolation). `PROTO` is `1` on the MyVived fork (adding events 22–25 for plugins,
+StateBags, built-in client actions and resource manifests). Client and server refuse a different `PROTO`.
 
 **Versioning since builds reach the PC (B100):** `PROTO` stays 0. A change that older builds can't read
 (a new event type, a new field) goes in together with a server **version floor** (`MIN_PATCH_0_0` in
@@ -76,6 +76,11 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 18 | Wanted | id u8, level u8 (0..6): a player's wanted level as their own game has it. c→s on change and every 10 s while above 0; the server fills id and relays to everyone else. The host of that player's area sends its police after the player's body (A116, 0.0.63+). The server drops a player's past 2/s on average (burst 6; B121) |
 | 19 | VehicleLook | id u8, key u16, count u8 (≤ 200), then count × item hash u32: the parts fitted to a vehicle (the title's installed items: paint, wheels, body parts, variant pieces). key 0 = the car the sender sits in (the server fills id and relays to the others); key != 0 = the ambient host's vehicle `key` (from a host only, relayed with id 0 to its followers and kept, at most 320 per host, for players who start following later: up to 120 of the vehicles still held, fed a few at a time so other reliable events don't wait behind them, B121) (A114, 0.0.63+) |
 | 20 | WorldObject | id u8, model hash u32, place f32×3, state u8 (bit 0 broken, bit 1 fully looted): an object of the world (a display case, glass, a till) broke or was emptied on the sender's game (A123, from 0.0.69). c→s from any client (id ignored), at most 20 a second per player; the server fills id, relays it to everyone else and keeps the states (by model and exact place, at most 2000) for players who join later (300 at once). The receiver gives its own object of that model at that place (within 0.12 m) the same state. |
+| 21 | PvpState | id u8, flags u8, team u8: s→c player PvP state |
+| 22 | PluginRpc | plugin str ≤ 32, channel str ≤ 48, payload u16 len + bytes ≤ 900: both ways, custom plugin RPC (`PROTO = 1`) |
+| 23 | StateBag | scope u8 (0 global, 1 player, 2 entity), target u16, key str ≤ 48, value u16 len + bytes ≤ 512 (empty = delete): replicated key-value state (`PROTO = 1`) |
+| 24 | ClientAction | action u8 (1 notify, 2 teleport, 3 heal, 4 give_armor, 5 spawn_vehicle, 6 set_wanted, 7 freeze, 8 set_waypoint, 9 set_model), payload u16 len + bytes ≤ 900: s→c built-in plugin action (`PROTO = 1`) |
+| 25 | ResourceManifest | http_port u16 (0 = none), token [u8; 16], hash [u8; 32]: s→c announces the server's HTTP resource endpoint and manifest SHA-256 (`PROTO = 1`) |
 
 Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 

@@ -6,7 +6,8 @@ use crate::{AmbientEntity, PlayerState, MAX_AMBIENT_PER_MSG};
 /// 'RVV0' as the first four bytes on the wire.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"RVV0");
 /// Protocol version. Any wire change bumps it; peers refuse a different one.
-pub const PROTO: u16 = 0;
+/// 1: MyVived plugin RPCs, StateBags, built-in ClientActions and ResourceManifest.
+pub const PROTO: u16 = 1;
 /// Largest UDP payload we send or accept.
 pub const MAX_PACKET: usize = 1200;
 /// Header bytes before the reliable part and the body.
@@ -16,6 +17,11 @@ pub const MAX_RELIABLE_IN_FLIGHT: usize = 8;
 pub const MAX_NAME: usize = 24;
 pub const MAX_CHAT: usize = 200;
 pub const MAX_REFUSE_TEXT: usize = 200;
+pub const MAX_PLUGIN_NAME: usize = 32;
+pub const MAX_CHANNEL_NAME: usize = 48;
+pub const MAX_PLUGIN_PAYLOAD: usize = 900;
+pub const MAX_STATE_KEY: usize = 48;
+pub const MAX_STATE_VALUE: usize = 512;
 
 /// `flags` bit 0: the packet carries a reliable part.
 pub const FLAG_RELIABLE: u8 = 1;
@@ -273,6 +279,36 @@ pub enum Event {
     /// (bits in [`pvp_flags`]; `team` 0 = none). Sent on every change and to a joiner for everyone (itself
     /// included). The server sends it only to clients 0.0.79 or newer: older decoders refuse unknown events.
     PvpState { id: u8, flags: u8, team: u8 },
+    /// MyVived (PROTO 1), both ways: custom plugin RPC (`payload` is UTF-8 JSON or raw bytes, <= [`MAX_PLUGIN_PAYLOAD`]).
+    PluginRpc { plugin: String, channel: String, payload: Vec<u8> },
+    /// MyVived (PROTO 1), s→c (and future c→s): replicated key-value state bag entry.
+    /// `scope` is in [`state_scope`]; empty `value` deletes the key.
+    StateBag { scope: u8, target: u16, key: String, value: Vec<u8> },
+    /// MyVived (PROTO 1), s→c only: built-in server-to-client plugin action (`action` in [`client_action`]).
+    ClientAction { action: u8, payload: Vec<u8> },
+    /// MyVived (PROTO 1), s→c only: announces the server's HTTP resource endpoint, per-session token and
+    /// manifest SHA-256 so clients can sync missing client scripts and UI bundles.
+    ResourceManifest { http_port: u16, token: [u8; 16], hash: [u8; 32] },
+}
+
+/// Scopes for [`Event::StateBag`].
+pub mod state_scope {
+    pub const GLOBAL: u8 = 0;
+    pub const PLAYER: u8 = 1;
+    pub const ENTITY: u8 = 2;
+}
+
+/// Action ids for [`Event::ClientAction`].
+pub mod client_action {
+    pub const NOTIFY: u8 = 1;
+    pub const TELEPORT: u8 = 2;
+    pub const HEAL: u8 = 3;
+    pub const GIVE_ARMOR: u8 = 4;
+    pub const SPAWN_VEHICLE: u8 = 5;
+    pub const SET_WANTED: u8 = 6;
+    pub const FREEZE: u8 = 7;
+    pub const SET_WAYPOINT: u8 = 8;
+    pub const SET_MODEL: u8 = 9;
 }
 
 /// Bits of [`Event::PvpState`]'s `flags`.
@@ -341,6 +377,10 @@ impl Event {
             Event::WorldObject { .. } => 20,
             Event::VehicleLook { .. } => 19,
             Event::PvpState { .. } => 21,
+            Event::PluginRpc { .. } => 22,
+            Event::StateBag { .. } => 23,
+            Event::ClientAction { .. } => 24,
+            Event::ResourceManifest { .. } => 25,
         }
     }
 
@@ -432,6 +472,26 @@ impl Event {
                 w.u8(*flags);
                 w.u8(*team);
             }
+            Event::PluginRpc { plugin, channel, payload } => {
+                w.str(plugin, MAX_PLUGIN_NAME);
+                w.str(channel, MAX_CHANNEL_NAME);
+                w.blob(payload, MAX_PLUGIN_PAYLOAD);
+            }
+            Event::StateBag { scope, target, key, value } => {
+                w.u8(*scope);
+                w.u16(*target);
+                w.str(key, MAX_STATE_KEY);
+                w.blob(value, MAX_STATE_VALUE);
+            }
+            Event::ClientAction { action, payload } => {
+                w.u8(*action);
+                w.blob(payload, MAX_PLUGIN_PAYLOAD);
+            }
+            Event::ResourceManifest { http_port, token, hash } => {
+                w.u16(*http_port);
+                w.bytes(token);
+                w.bytes(hash);
+            }
             Event::AmbientOffer { on } => w.u8(*on as u8),
             Event::AmbientHost { id } => w.u8(*id),
         }
@@ -468,6 +528,26 @@ impl Event {
             }
             20 => Event::WorldObject { id: r.u8()?, model: r.u32()?, pos: r.f32s()?, state: r.u8()? },
             21 => Event::PvpState { id: r.u8()?, flags: r.u8()?, team: r.u8()? },
+            22 => Event::PluginRpc {
+                plugin: r.str(MAX_PLUGIN_NAME)?,
+                channel: r.str(MAX_CHANNEL_NAME)?,
+                payload: r.blob(MAX_PLUGIN_PAYLOAD)?,
+            },
+            23 => Event::StateBag {
+                scope: r.u8()?,
+                target: r.u16()?,
+                key: r.str(MAX_STATE_KEY)?,
+                value: r.blob(MAX_STATE_VALUE)?,
+            },
+            24 => Event::ClientAction {
+                action: r.u8()?,
+                payload: r.blob(MAX_PLUGIN_PAYLOAD)?,
+            },
+            25 => Event::ResourceManifest {
+                http_port: r.u16()?,
+                token: r.array()?,
+                hash: r.array()?,
+            },
             t => return Err(Error::UnknownEvent(t)),
         })
     }
@@ -648,6 +728,10 @@ mod tests {
             Event::Clock { minutes: 720 },
             Event::AmbientOffer { on: true },
             Event::AmbientHost { id: 3 },
+            Event::PluginRpc { plugin: "shop".into(), channel: "buy".into(), payload: br#"{"id":"medkit"}"#.to_vec() },
+            Event::StateBag { scope: state_scope::PLAYER, target: 2, key: "cash".into(), value: b"500".to_vec() },
+            Event::ClientAction { action: client_action::NOTIFY, payload: br#"{"text":"Welcome!"}"#.to_vec() },
+            Event::ResourceManifest { http_port: 7778, token: [0xAB; 16], hash: [0xCD; 32] },
         ]
     }
 
@@ -697,9 +781,9 @@ mod tests {
         magic[0] = b'X';
         assert_eq!(Packet::decode(&magic), Err(Error::BadMagic));
         let mut proto = good.clone();
-        proto[4] = 1;
-        assert_eq!(Packet::decode(&proto), Err(Error::BadProto(1)));
-        assert_eq!(Packet::peek_proto(&proto), Ok(1));
+        proto[4] = 2;
+        assert_eq!(Packet::decode(&proto), Err(Error::BadProto(2)));
+        assert_eq!(Packet::peek_proto(&proto), Ok(2));
         let mut kind = good.clone();
         kind[6] = 200;
         assert_eq!(Packet::decode(&kind), Err(Error::UnknownKind(200)));
@@ -740,5 +824,29 @@ mod tests {
             Message::Hello { name, .. } => assert_eq!(name, "é".repeat(12)),
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn plugin_events_round_trip_and_enforce_limits() {
+        let evs = vec![
+            Event::PluginRpc { plugin: "shop".into(), channel: "buy".into(), payload: vec![0x42; MAX_PLUGIN_PAYLOAD] },
+            Event::StateBag { scope: state_scope::GLOBAL, target: 0, key: "motd".into(), value: vec![b'a'; MAX_STATE_VALUE] },
+            Event::ClientAction { action: client_action::TELEPORT, payload: br#"{"x":1,"y":2,"z":3}"#.to_vec() },
+            Event::ResourceManifest { http_port: 7778, token: [1; 16], hash: [2; 32] },
+        ];
+        for (i, ev) in evs.into_iter().enumerate() {
+            let p = Packet { header: Header::default(), events: vec![(i as u16, ev)], msg: Message::Events };
+            let bytes = p.encode().unwrap();
+            assert!(bytes.len() <= MAX_PACKET);
+            assert_eq!(Packet::decode(&bytes).unwrap(), p);
+        }
+        // Oversized blob on the wire must be rejected cleanly.
+        let mut w = Writer::default();
+        w.u8(22);
+        w.str("shop", MAX_PLUGIN_NAME);
+        w.str("buy", MAX_CHANNEL_NAME);
+        w.u16((MAX_PLUGIN_PAYLOAD + 1) as u16);
+        w.bytes(&vec![0u8; MAX_PLUGIN_PAYLOAD + 1]);
+        assert_eq!(Event::decode(&mut Reader::new(&w.buf)), Err(Error::BadValue("blob too long")));
     }
 }

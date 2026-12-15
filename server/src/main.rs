@@ -15,7 +15,7 @@ use revived_net::Socket;
 use revived_server::record::{Rec, Recorder};
 use revived_server::{Config, LogLine, Server, TICK_US};
 
-const USAGE: &str = "usage: revived-server [--config FILE] [--port N] [--bind ADDR] [--password PW] [--ambient] [--record DIR] [--pvp off|opt-in|on|teams]";
+const USAGE: &str = "usage: revived-server [--config FILE] [--port N] [--bind ADDR] [--password PW] [--ambient] [--record DIR] [--pvp off|opt-in|on|teams] [--plugins DIR] [--http-port N]";
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -39,7 +39,7 @@ fn load_config(args: &[String]) -> Result<Config, String> {
                 i += 1;
                 continue;
             }
-            "--port" | "--bind" | "--password" | "--record" | "--pvp" => over.push((flag, val()?)),
+            "--port" | "--bind" | "--password" | "--record" | "--pvp" | "--plugins" | "--http-port" => over.push((flag, val()?)),
             "-h" | "--help" => return Err(USAGE.into()),
             _ => return Err(format!("unknown argument {flag:?}\n{USAGE}")),
         }
@@ -62,6 +62,8 @@ fn load_config(args: &[String]) -> Result<Config, String> {
             "--password" => cfg.password = v.to_string(),
             "--record" => cfg.record = v.to_string(),
             "--pvp" => cfg.pvp = revived_server::pvp::Rule::parse(v).ok_or(format!("--pvp: {v:?} is not off, opt-in, on or teams"))?,
+            "--plugins" => cfg.plugins_dir = v.to_string(),
+            "--http-port" => cfg.http_port = v.parse().map_err(|_| format!("--http-port: {v:?} is not a port"))?,
             "--ambient" => cfg.ambient = true,
             _ => unreachable!(),
         }
@@ -110,6 +112,29 @@ fn main() -> ExitCode {
         log(format!("recording every player's path into {} (B107)", r.dir.display()));
     }
     let mut server = Server::new(cfg, version());
+    let mut http_server = if server.config().http_port > 0 && server.resource_registry().has_client_assets() {
+        let http_addr = format!("{}:{}", server.config().bind, server.config().http_port);
+        match revived_resources::http::ResourceHttpServer::start(
+            &http_addr,
+            std::sync::Arc::new(server.resource_registry().clone()),
+            server.resource_token(),
+        ) {
+            Ok(h) => {
+                log(format!(
+                    "resource http listening on tcp {} ({} client blobs)",
+                    h.local_addr(),
+                    server.resource_registry().blob_count()
+                ));
+                Some(h)
+            }
+            Err(e) => {
+                log(format!("resource http disabled ({http_addr}): {e}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
     let send = |sock: &Socket, out: Vec<(revived_net::proto::Packet, SocketAddr)>| {
         for (p, to) in out {
             if let Err(e) = sock.send(&p, to) {
@@ -178,6 +203,7 @@ fn main() -> ExitCode {
                 LogLine::AmbientSource { id, source } if id == source => format!("world #{id} hosts its own area"),
                 LogLine::AmbientSource { id, source: 0 } => format!("world #{id} has no host in reach"),
                 LogLine::AmbientSource { id, source } => format!("world #{id} follows #{source}"),
+                LogLine::Plugin(line) => format!("plugin {line}"),
             });
         }
         if t >= next_status {
@@ -191,6 +217,9 @@ fn main() -> ExitCode {
             ));
         }
         std::thread::sleep(Duration::from_millis(1));
+    }
+    if let Some(h) = http_server.as_mut() {
+        h.stop();
     }
     send(&sock, server.shutdown());
     log("stopped".into());

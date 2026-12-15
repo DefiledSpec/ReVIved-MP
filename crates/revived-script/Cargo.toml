@@ -1,0 +1,12 @@
+[package]
+name = "revived-script"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Shared sandboxed Luau runtime, budget guard, JSON codec, and deterministic timer queue for MyVived"
+
+[dependencies]
+mlua = { version = "0.10", features = ["luau", "vendored", "serialize", "send"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
