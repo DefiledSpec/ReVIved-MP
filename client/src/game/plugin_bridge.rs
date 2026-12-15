@@ -231,31 +231,34 @@ impl World {
                 if let Some(f) = n_set {
                     unsafe {
                         let me = Handle(engine::script_handle(local));
-                        let before = n_get.map(|g| cmd::invoke(g, Args::new().handle(me), 1).i32()).unwrap_or(-1);
-                        let mut maxes = [0i32; 4];
-                        let mut before_slots = [0i32; 4];
+                        let amt_f = f32::from(amount);
+                        let before_raw = n_get.map(|g| cmd::invoke(g, Args::new().handle(me), 1).i32()).unwrap_or(0);
+                        let before_f = f32::from_bits(before_raw as u32);
+                        let mut maxes = [0.0f32; 4];
+                        let mut before_slots = [0.0f32; 4];
                         for s in 0..4i32 {
                             if let Some(m) = n_max {
-                                maxes[s as usize] = cmd::invoke(m, Args::new().handle(me).i32(s), 1).i32();
+                                maxes[s as usize] = f32::from_bits(cmd::invoke(m, Args::new().handle(me).i32(s), 1).i32() as u32);
                             }
                             if let Some(gs) = n_get_slot {
-                                before_slots[s as usize] = cmd::invoke(gs, Args::new().handle(me).i32(s), 1).i32();
+                                before_slots[s as usize] = f32::from_bits(cmd::invoke(gs, Args::new().handle(me).i32(s), 1).i32() as u32);
                             }
                         }
-                        // Set slot 0 first; if the ped uses another armor slot with max > 0 (or armor stayed unchanged),
-                        // apply to every active slot so armor always registers regardless of slot index.
-                        cmd::invoke(f, Args::new().handle(me).i32(0).i32(i32::from(amount)), 0);
-                        let mut after = n_get.map(|g| cmd::invoke(g, Args::new().handle(me), 1).i32()).unwrap_or(-1);
-                        if after <= before {
+                        // GTA VI's *_ARMOUR_IN_SLOT natives use float values; try slot 0 with f32 first,
+                        // then fall back to any other slot with max > 0 (or slot 1) if total armor didn't rise.
+                        cmd::invoke(f, Args::new().handle(me).i32(0).f32(amt_f), 0);
+                        let mut after_raw = n_get.map(|g| cmd::invoke(g, Args::new().handle(me), 1).i32()).unwrap_or(0);
+                        if after_raw == before_raw {
                             for s in 1..4i32 {
-                                if maxes[s as usize] > 0 || s == 1 {
-                                    cmd::invoke(f, Args::new().handle(me).i32(s).i32(i32::from(amount)), 0);
+                                if maxes[s as usize] > 0.0 || s == 1 {
+                                    cmd::invoke(f, Args::new().handle(me).i32(s).f32(amt_f), 0);
                                 }
                             }
-                            after = n_get.map(|g| cmd::invoke(g, Args::new().handle(me), 1).i32()).unwrap_or(-1);
+                            after_raw = n_get.map(|g| cmd::invoke(g, Args::new().handle(me), 1).i32()).unwrap_or(0);
                         }
+                        let after_f = f32::from_bits(after_raw as u32);
                         self.trainer.log.push(format!(
-                            "plugin action: giveArmor({amount}) before={before} after={after} max_slots={maxes:?} before_slots={before_slots:?}"
+                            "plugin action: giveArmor({amount}) before=({before_raw}/{before_f:.1}) after=({after_raw}/{after_f:.1}) max_slots={maxes:?} before_slots={before_slots:?}"
                         ));
                     }
                 } else {

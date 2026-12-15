@@ -317,6 +317,10 @@ fn run(log: impl Fn(String)) {
                                 }
                             }
                         } else {
+                            if !views.values().any(|(_, v)| *v) && visible_window {
+                                visible_window = false;
+                                unsafe { ShowWindow(hwnd, SW_HIDE) };
+                            }
                             unsafe { SetForegroundWindow(owner) };
                         }
                     }
