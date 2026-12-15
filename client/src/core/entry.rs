@@ -249,6 +249,12 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     } else {
         log.line("overlay off (overlay = false / REVIVED_OVERLAY=0)");
     }
+    if std::env::var("REVIVED_NUI").as_deref() != Ok("0") {
+        let ulog = log.clone();
+        crate::ui::nui::start(move |l| ulog.line(&l));
+    } else {
+        log.line("nui off (REVIVED_NUI=0)");
+    }
 
     let mut session = Session::new();
     let game = RealGame::with_puppets(cfg.puppets && !dedicated);

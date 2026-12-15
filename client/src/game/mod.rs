@@ -111,6 +111,8 @@ pub static SERVER_IP: std::sync::Mutex<Option<std::net::IpAddr>> = std::sync::Mu
 pub static UI_COMMANDS_OUT: std::sync::Mutex<Vec<crate::plugins::UiCommand>> = std::sync::Mutex::new(Vec::new());
 /// MyVived (Phase 3 -> Phase 2): messages posted by WebView2 UIs back to client Luau `(plugin, channel, json)`.
 pub static UI_MESSAGES_IN: std::sync::Mutex<Vec<(String, String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+/// MyVived (Phase 2 -> Phase 3): latest verified `SyncedBundle` published for the NUI asset router.
+pub static UI_BUNDLE_IN: std::sync::Mutex<Option<revived_resources::http::SyncedBundle>> = std::sync::Mutex::new(None);
 pub static OBJECTS_OUT: std::sync::Mutex<Vec<(u32, [f32; 3], u8)>> = std::sync::Mutex::new(Vec::new());
 pub static OBJECTS_IN: std::sync::Mutex<Vec<(u32, [f32; 3], u8)>> = std::sync::Mutex::new(Vec::new());
 pub static AMBIENT_KILLS_OUT: std::sync::Mutex<Vec<(u16, u8)>> = std::sync::Mutex::new(Vec::new());

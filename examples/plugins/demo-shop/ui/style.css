@@ -1,0 +1,78 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #f3f6fb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+.panel {
+  width: 420px;
+  background: rgba(14, 17, 24, 0.9);
+  border: 1px solid rgba(181, 123, 255, 0.35);
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: #b57bff;
+  font-weight: 700;
+}
+h1 { font-size: 22px; margin-top: 2px; }
+.balance {
+  background: rgba(116, 237, 204, 0.14);
+  color: #74edcc;
+  border: 1px solid rgba(116, 237, 204, 0.35);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-weight: 700;
+}
+.items { display: flex; flex-direction: column; gap: 10px; }
+.item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+}
+.item:hover { border-color: #b57bff; background: rgba(181, 123, 255, 0.14); }
+.item-desc { font-size: 12px; color: #9ca7b8; margin-top: 2px; }
+.item-price { font-weight: 700; color: #74edcc; }
+.toast { min-height: 20px; margin-top: 12px; font-size: 13px; color: #74edcc; }
+.toast.err { color: #ff7b93; }
+.footer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: #9ca7b8;
+}
+.close-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f3f6fb;
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.close-btn:hover { background: rgba(255, 255, 255, 0.16); }

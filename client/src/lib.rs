@@ -8,3 +8,4 @@ pub mod core;
 pub mod game;
 pub mod overlay;
 pub mod plugins;
+pub mod ui;

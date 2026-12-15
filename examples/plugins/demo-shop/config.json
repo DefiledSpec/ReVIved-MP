@@ -1,0 +1,9 @@
+{
+  "startingCash": 500,
+  "currency": "$",
+  "items": [
+    { "id": "medkit", "name": "First-Aid Kit", "desc": "Restore full health", "price": 75 },
+    { "id": "armor", "name": "Body Armor", "desc": "Equip 100% tactical armor", "price": 150 },
+    { "id": "clear_stars", "name": "Clean Slate", "desc": "Clear active wanted level", "price": 250 }
+  ]
+}

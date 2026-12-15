@@ -1,0 +1,13 @@
+name = "demo-shop"
+version = "0.1.0"
+api_version = 1
+
+server_scripts = ["server.lua"]
+client_scripts = ["client/main.lua"]
+ui_page = "ui/index.html"
+ui_files = ["ui/**"]
+
+[capabilities]
+natives = ["FREEZE_ENTITY_POSITION"]
+ui = true
+keybinds = true

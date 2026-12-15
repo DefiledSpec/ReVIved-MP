@@ -7,7 +7,7 @@ use std::time::Instant;
 use super::*;
 use crate::game::{
     menu::Action as MenuAction, CLIENT_ACTIONS_IN, LOCAL_ID, PLUGIN_RPCS_IN, PLUGIN_RPCS_OUT, RESOURCE_MANIFEST_IN,
-    SERVER_IP, STATE_BAGS_IN, UI_COMMANDS_OUT, UI_MESSAGES_IN,
+    SERVER_IP, STATE_BAGS_IN, UI_BUNDLE_IN, UI_COMMANDS_OUT, UI_MESSAGES_IN,
 };
 use crate::plugins::natives::{NativeArg, SafeNativeCall};
 use crate::plugins::sync::ResourceSyncClient;
@@ -109,6 +109,9 @@ impl World {
         if let Some(res) = self.plugin_rt.sync.take_ready() {
             match res {
                 Ok(bundle) => {
+                    if let Ok(mut slot) = UI_BUNDLE_IN.lock() {
+                        *slot = Some(bundle.clone());
+                    }
                     self.plugin_rt.host.load_bundle(&bundle, VmConfig::client());
                 }
                 Err(e) => {
@@ -179,8 +182,9 @@ impl World {
             self.plugin_rt.host.on_ui_message(&plugin, &channel, &payload);
         }
 
-        // 4. Poll plugin keybinds on press edges while the game window is focused and F8 menu is closed.
-        if INTERACTIVE.load(Relaxed) && !self.menu.open && game_foreground() {
+        // 4. Poll plugin keybinds on press edges while the game window is focused, F8 menu is closed,
+        //    and no plugin UI currently holds keyboard capture.
+        if INTERACTIVE.load(Relaxed) && !self.menu.open && !crate::ui::input::has_keyboard_focus() && game_foreground() {
             let vks = self.plugin_rt.host.bound_vks();
             for vk in vks {
                 let down = unsafe { GetAsyncKeyState(i32::from(vk)) } < 0;
