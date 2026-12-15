@@ -60,6 +60,10 @@ pub struct Config {
     pub plugins_dir: String,
     /// MyVived: TCP port for HTTP resource downloads (0 = disabled).
     pub http_port: u16,
+    /// MyVived (Phase 4): enable proximity & radio voice relay.
+    pub voice: bool,
+    /// MyVived (Phase 4): default proximity voice radius in metres.
+    pub voice_range_m: f64,
 }
 
 impl Default for Config {
@@ -84,6 +88,8 @@ impl Default for Config {
             roles: perms::RolesConfig::default(),
             plugins_dir: String::new(),
             http_port: 0,
+            voice: true,
+            voice_range_m: 25.0,
         }
     }
 }
@@ -216,6 +222,19 @@ impl Config {
                 }
                 "plugins_dir" => c.plugins_dir = string()?,
                 "http_port" => c.http_port = num(k, v, line)?,
+                "voice" => {
+                    c.voice = match v {
+                        "true" => true,
+                        "false" => false,
+                        _ => return Err(err(format!("voice: expected true or false, got {v:?}"))),
+                    }
+                }
+                "voice_range_m" => {
+                    c.voice_range_m = num(k, v, line)?;
+                    if !c.voice_range_m.is_finite() || !(1.0..=200.0).contains(&c.voice_range_m) {
+                        return Err(err("voice_range_m must be 1..200".into()));
+                    }
+                }
                 k if perms::RolesConfig::is_key(k) => {
                     c.roles.set(k, &string()?).map_err(err)?;
                 }

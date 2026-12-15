@@ -696,6 +696,7 @@ fn main() -> ExitCode {
                     log(format!("event: {ev:?}"))
                 }
                 LinkEvent::Ambient { entities, .. } => ambient_got += entities.len() as u64,
+                LinkEvent::Voice { .. } => {}
                 LinkEvent::Closed => {
                     log("server closed the session or went silent".into());
                     stop = Some(ExitCode::from(4));

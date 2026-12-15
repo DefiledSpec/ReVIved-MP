@@ -10,3 +10,5 @@ seconds_per_minute = 2.0    # real seconds per game minute
 weather = 0                 # weather type hash for joiners; 0 = don't touch the weather
 plugins_dir = ""            # folder of Lua plugins (e.g. "plugins"); empty = off
 http_port = 0               # TCP port for client resource downloads (Phase 2); 0 = off
+voice = true                # proximity & radio voice chat relay (Phase 4)
+voice_range_m = 25.0        # default proximity voice radius in metres (1..200)

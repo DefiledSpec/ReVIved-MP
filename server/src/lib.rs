@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::net::SocketAddr;
 
-use revived_net::proto::{password_hash, Event, Message, MAX_AMBIENT_PER_MSG, Packet, PlayerState, RefuseReason, SnapshotEntry, MAX_NAME};
+use revived_net::proto::{password_hash, voice_flags, Event, Message, MAX_AMBIENT_PER_MSG, MAX_VOICE_PAYLOAD, Packet, PlayerState, RefuseReason, SnapshotEntry, MAX_NAME};
 use revived_net::{raw, Connection};
 
 pub use config::Config;
@@ -83,6 +83,11 @@ struct Player {
     objects: combat::Bucket,
     /// MyVived: rate-limit bucket for incoming `Event::PluginRpc` from this player.
     plugin_rpcs: combat::Bucket,
+    /// MyVived (Phase 4): voice rate-limit bucket and server/plugin-controlled voice state.
+    voice_bucket: combat::Bucket,
+    voice_muted: bool,
+    voice_range_m: f64,
+    voice_radio_channel: u16,
     /// A137: the ReVIved version this player's Hello gave (events newer than it are not sent to it).
     version: [u16; 3],
     /// A137: the PvP state of each player as last sent to this one (id -> (flags, team)).
@@ -267,6 +272,21 @@ impl Server {
                 plugins::PluginEffect::StateChanged { scope, target, key, value } => {
                     self.broadcast(Event::StateBag { scope, target, key, value }, None);
                 }
+                plugins::PluginEffect::SetVoiceRange { target, range_m } => {
+                    if let Some(p) = self.players.get_mut(&target) {
+                        p.voice_range_m = range_m.clamp(1.0, 200.0);
+                    }
+                }
+                plugins::PluginEffect::SetRadioChannel { target, channel } => {
+                    if let Some(p) = self.players.get_mut(&target) {
+                        p.voice_radio_channel = channel;
+                    }
+                }
+                plugins::PluginEffect::SetVoiceMuted { target, muted } => {
+                    if let Some(p) = self.players.get_mut(&target) {
+                        p.voice_muted = muted;
+                    }
+                }
             }
         }
     }
@@ -331,6 +351,9 @@ impl Server {
                 } else {
                     self.ambient.stats.not_host += 1;
                 }
+            }
+            Message::Voice { seq, flags, data, .. } => {
+                self.relay_voice(id, seq, flags, data, now_us, &mut out);
             }
             _ => {}
         }
@@ -662,7 +685,7 @@ impl Server {
         self.queue_plugin_join_state(&mut conn);
         self.broadcast(Event::Join { id, name: name.clone() }, None);
         let roster = self.roster_for(id);
-        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster, backlog, ambient_combat: combat::Bucket::new(combat::AMBIENT_COMBAT_BURST), wanted: combat::Bucket::new(combat::WANTED_BURST), objects: combat::Bucket::new(combat::OBJECT_BURST), plugin_rpcs: combat::Bucket::new(60.0), version, pvp_known: BTreeMap::new() });
+        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster, backlog, ambient_combat: combat::Bucket::new(combat::AMBIENT_COMBAT_BURST), wanted: combat::Bucket::new(combat::WANTED_BURST), objects: combat::Bucket::new(combat::OBJECT_BURST), plugin_rpcs: combat::Bucket::new(60.0), voice_bucket: combat::Bucket::new(80.0), voice_muted: false, voice_range_m: self.cfg.voice_range_m, voice_radio_channel: 0, version, pvp_known: BTreeMap::new() });
         self.by_addr.insert(from, id);
         self.pvp.join(&name, now_us);
         self.log.push(LogLine::Joined { id, name, addr: from });
@@ -765,6 +788,55 @@ impl Server {
     /// Queues a reliable event for every player but `except`.
     fn pos(&self, id: u8) -> Option<[f64; 3]> {
         self.players.get(&id)?.state.map(|(_, s)| s.pos)
+    }
+
+    /// MyVived (Phase 4): relays an unreliable voice frame to nearby players and/or radio channel peers.
+    fn relay_voice(
+        &mut self,
+        sender_id: u8,
+        seq: u16,
+        flags: u8,
+        data: Vec<u8>,
+        now_us: u64,
+        out: &mut Vec<(Packet, SocketAddr)>,
+    ) {
+        if !self.cfg.voice || data.is_empty() || data.len() > MAX_VOICE_PAYLOAD {
+            return;
+        }
+        const VOICE_RATE: f64 = 60.0;
+        const VOICE_BURST: f64 = 80.0;
+        let Some(sender) = self.players.get_mut(&sender_id) else { return };
+        if sender.voice_muted || !sender.voice_bucket.take(now_us, VOICE_RATE, VOICE_BURST) {
+            return;
+        }
+        let sender_pos = sender.state.map(|(_, s)| s.pos);
+        let range = sender.voice_range_m;
+        let radio_ch = sender.voice_radio_channel;
+        let want_prox = flags & voice_flags::PROXIMITY != 0;
+        let want_radio = (flags & voice_flags::RADIO != 0) && radio_ch != 0;
+
+        for p in self.players.values_mut().filter(|p| p.id != sender_id) {
+            let radio_match = want_radio && p.voice_radio_channel == radio_ch;
+            let prox_match = want_prox
+                && match (sender_pos, p.state) {
+                    (Some(a), Some((_, b))) => combat::dist(a, b.pos) <= range,
+                    _ => false,
+                };
+            if !radio_match && !prox_match {
+                continue;
+            }
+            let out_flags = (if prox_match { voice_flags::PROXIMITY } else { 0 })
+                | (if radio_match { voice_flags::RADIO } else { 0 });
+            let out_ch = if radio_match { radio_ch } else { 0 };
+            let pkt = p.conn.build(Message::Voice {
+                sender: sender_id,
+                seq,
+                flags: out_flags,
+                channel: out_ch,
+                data: data.clone(),
+            });
+            out.push((pkt, p.addr));
+        }
     }
 
     /// B98: relay a shot to the players in range (see `combat`).

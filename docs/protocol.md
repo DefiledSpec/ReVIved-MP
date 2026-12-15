@@ -51,6 +51,7 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 9 | Bye | both | reason u8 |
 | 10 | Pong | s→c | t0 u64 (echoed), t1 u64 (server time at reply). Client takes t3 on receipt: rtt = t3 − t0, offset = t1 − (t0 + t3)/2; the lowest-rtt of the last 8 samples wins |
 | 11 | Ambient | both | time u64 µs (sender's clock), count u8 (≤ 12), count × AmbientEntity (60 bytes). c→s only from the ambient host; s→c the host's entities near the receiver (B99) |
+| 12 | Voice | both | sender u8 (0 c→s, stamped by server s→c), seq u16, flags u8 (bit0 proximity, bit1 radio), channel u16, data u16 len + bytes ≤ 256 (unreliable 20 ms wideband ADPCM voice frame, Phase 4) |
 
 ### Events (reliable part)
 | type | name | body |

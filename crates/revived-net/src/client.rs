@@ -47,6 +47,8 @@ pub enum LinkEvent {
     /// B99: the ambient host's vehicles and peds near us, one message of a relay (a relay can take
     /// several). Messages from an older relay than one already passed on are dropped.
     Ambient { server_time_us: u64, entities: Vec<AmbientEntity> },
+    /// MyVived (Phase 4): an unreliable incoming voice frame from `sender`.
+    Voice { sender: u8, seq: u16, flags: u8, channel: u16, data: Vec<u8> },
     Closed,
 }
 
@@ -143,6 +145,12 @@ impl ClientLink {
     pub fn send_state(&mut self, state: PlayerState, now_us: u64) -> Option<Packet> {
         self.player_id()?;
         Some(self.conn.build(Message::State { client_time_us: now_us, state }))
+    }
+
+    /// MyVived (Phase 4): sends one unreliable encoded voice frame. `None` until joined.
+    pub fn send_voice(&mut self, seq: u16, flags: u8, channel: u16, data: Vec<u8>) -> Option<Packet> {
+        self.player_id()?;
+        Some(self.conn.build(Message::Voice { sender: 0, seq, flags, channel, data }))
     }
 
     /// B99: our ambient entities as host, split into messages of [`MAX_AMBIENT_PER_MSG`]. Empty until
@@ -244,6 +252,9 @@ impl ClientLink {
                             self.ambient_time = Some(time_us);
                             evs.push(LinkEvent::Ambient { server_time_us: time_us, entities });
                         }
+                    }
+                    Message::Voice { sender, seq, flags, channel, data } => {
+                        evs.push(LinkEvent::Voice { sender, seq, flags, channel, data });
                     }
                     Message::Bye { .. } => {
                         self.state = LinkState::Closed;

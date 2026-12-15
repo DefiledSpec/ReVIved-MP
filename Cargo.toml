@@ -5,6 +5,7 @@ members = [
     "crates/revived-net",
     "crates/revived-resources",
     "crates/revived-script",
+    "crates/revived-voice",
     "client",
     "server",
     "bot",

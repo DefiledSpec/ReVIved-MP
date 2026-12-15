@@ -255,6 +255,12 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     } else {
         log.line("nui off (REVIVED_NUI=0)");
     }
+    if std::env::var("REVIVED_VOICE").as_deref() != Ok("0") {
+        let vlog = log.clone();
+        crate::voice::start(move |l| vlog.line(&l));
+    } else {
+        log.line("voice off (REVIVED_VOICE=0)");
+    }
 
     let mut session = Session::new();
     let game = RealGame::with_puppets(cfg.puppets && !dedicated);

@@ -55,10 +55,8 @@ fn demo_shop_example_plugin_works_end_to_end() {
     let step = |server: &mut Server, link: &mut ClientLink, now: &mut u64, all_events: &mut Vec<Event>| {
         *now += TICK_US;
         let (out, evs) = link.poll(*now);
-        for e in evs {
-            if let LinkEvent::Event(ev) = e {
-                all_events.push(ev);
-            }
+        if let Some(LinkEvent::Event(ev)) = evs {
+            all_events.push(ev);
         }
         let mut to_server = out;
         if let Some(p) = link.send_state(PlayerState::default(), *now) {

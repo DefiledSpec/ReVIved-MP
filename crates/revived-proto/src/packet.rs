@@ -22,6 +22,15 @@ pub const MAX_CHANNEL_NAME: usize = 48;
 pub const MAX_PLUGIN_PAYLOAD: usize = 900;
 pub const MAX_STATE_KEY: usize = 48;
 pub const MAX_STATE_VALUE: usize = 512;
+pub const MAX_VOICE_PAYLOAD: usize = 256;
+
+/// Bits of [`Message::Voice::flags`].
+pub mod voice_flags {
+    /// Delivered to nearby players within the sender's proximity voice range.
+    pub const PROXIMITY: u8 = 1;
+    /// Delivered to every player tuned to `channel` (`channel != 0`), without distance attenuation.
+    pub const RADIO: u8 = 2;
+}
 
 /// `flags` bit 0: the packet carries a reliable part.
 pub const FLAG_RELIABLE: u8 = 1;
@@ -85,6 +94,9 @@ pub enum Message {
     /// near the receiver (s→c). At most [`MAX_AMBIENT_PER_MSG`] per message; `time_us` is the sender's
     /// clock. An entity missing from the reports for a while is gone (docs/protocol.md).
     Ambient { time_us: u64, entities: Vec<AmbientEntity> },
+    /// MyVived (Phase 4), both ways, unreliable: a single encoded voice frame (20 ms wideband ADPCM).
+    /// Clients send `sender = 0`; the server stamps the sender's id and forwards by proximity/radio.
+    Voice { sender: u8, seq: u16, flags: u8, channel: u16, data: Vec<u8> },
 }
 
 impl Message {
@@ -101,6 +113,7 @@ impl Message {
             Message::Bye { .. } => 9,
             Message::Pong { .. } => 10,
             Message::Ambient { .. } => 11,
+            Message::Voice { .. } => 12,
         }
     }
 
@@ -153,6 +166,13 @@ impl Message {
                 w.u8(n as u8);
                 entities[..n].iter().for_each(|e| e.encode(w));
             }
+            Message::Voice { sender, seq, flags, channel, data } => {
+                w.u8(*sender);
+                w.u16(*seq);
+                w.u8(*flags);
+                w.u16(*channel);
+                w.blob(data, MAX_VOICE_PAYLOAD);
+            }
         }
     }
 
@@ -194,6 +214,13 @@ impl Message {
                 let entities = (0..n).map(|_| AmbientEntity::decode(r)).collect::<Result<_>>()?;
                 Message::Ambient { time_us, entities }
             }
+            12 => Message::Voice {
+                sender: r.u8()?,
+                seq: r.u16()?,
+                flags: r.u8()?,
+                channel: r.u16()?,
+                data: r.blob(MAX_VOICE_PAYLOAD)?,
+            },
             k => return Err(Error::UnknownKind(k)),
         })
     }
@@ -684,6 +711,7 @@ mod tests {
             Message::Events,
             Message::Bye { reason: 0 },
             Message::Ambient { time_us: 5, entities: (0..12).map(ambient).collect() },
+            Message::Voice { sender: 2, seq: 77, flags: voice_flags::PROXIMITY, channel: 0, data: vec![0x5A; 164] },
         ]
     }
 

@@ -95,6 +95,15 @@ pub fn run(
                 ),
                 LinkEvent::Event(ev) => FromNet::Event(ev),
                 LinkEvent::Ambient { server_time_us, entities } => FromNet::Ambient { server_time_us, entities },
+                LinkEvent::Voice { sender, seq, flags, channel, data } => {
+                    if let Ok(mut q) = crate::game::VOICE_IN.lock() {
+                        if q.len() >= 128 {
+                            q.pop_front();
+                        }
+                        q.push_back((sender, seq, flags, channel, data));
+                    }
+                    continue;
+                }
                 LinkEvent::Closed => {
                     closed = true;
                     FromNet::Closed
@@ -160,6 +169,14 @@ pub fn run(
                 Err(TryRecvError::Disconnected) => {
                     leave(&sock, &mut link, armed);
                     return;
+                }
+            }
+        }
+        // MyVived (Phase 4): drain outgoing voice frames straight from the audio thread.
+        if let Ok(mut q) = crate::game::VOICE_OUT.try_lock() {
+            while let Some((seq, flags, channel, data)) = q.pop_front() {
+                if let Some(p) = link.send_voice(seq, flags, channel, data) {
+                    send(&sock, &p);
                 }
             }
         }

@@ -676,6 +676,24 @@ impl Session {
             let name = self.names.get(&id).cloned().unwrap_or_else(|| format!("#{id}"));
             self.views.push(GhostView { id, name, state, kind, dist, screen, tag, side });
         }
+        // MyVived (Phase 4): non-blocking publish of camera + peer positions for 3D voice spatialization.
+        if let Ok(mut snap) = crate::game::VOICE_SPATIAL.try_lock() {
+            if let Some(c) = &self.camera {
+                snap.listener_pos = c.pos;
+                let rx = c.view_proj[0][0];
+                let ry = c.view_proj[1][0];
+                let rz = c.view_proj[2][0];
+                let len = (rx * rx + ry * ry + rz * rz).sqrt();
+                snap.listener_right = if len > 1e-6 { [rx / len, ry / len, rz / len] } else { [1.0, 0.0, 0.0] };
+            } else if let Some(l) = &self.local {
+                snap.listener_pos = l.pos;
+                snap.listener_right = [l.heading.cos(), l.heading.sin(), 0.0];
+            }
+            snap.peers.clear();
+            for v in &self.views {
+                snap.peers.insert(v.id, v.state.pos);
+            }
+        }
         if self.puppets_on {
             for v in &self.views {
                 let id = match self.puppets.get(&v.id) {

@@ -113,6 +113,27 @@ pub static UI_COMMANDS_OUT: std::sync::Mutex<Vec<crate::plugins::UiCommand>> = s
 pub static UI_MESSAGES_IN: std::sync::Mutex<Vec<(String, String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
 /// MyVived (Phase 2 -> Phase 3): latest verified `SyncedBundle` published for the NUI asset router.
 pub static UI_BUNDLE_IN: std::sync::Mutex<Option<revived_resources::http::SyncedBundle>> = std::sync::Mutex::new(None);
+
+/// MyVived (Phase 4): lightweight 3D spatial snapshot published by `Session` for the voice mixer.
+#[derive(Clone, Debug, Default)]
+pub struct VoiceSpatialSnap {
+    pub listener_pos: [f64; 3],
+    pub listener_right: [f32; 3],
+    pub peers: std::collections::BTreeMap<u8, [f64; 3]>,
+}
+pub static VOICE_SPATIAL: std::sync::Mutex<VoiceSpatialSnap> = std::sync::Mutex::new(VoiceSpatialSnap {
+    listener_pos: [0.0; 3],
+    listener_right: [1.0, 0.0, 0.0],
+    peers: std::collections::BTreeMap::new(),
+});
+/// MyVived (Phase 4): incoming voice frames `(sender, seq, flags, channel, adpcm_bytes)` net -> audio.
+pub static VOICE_IN: std::sync::Mutex<std::collections::VecDeque<(u8, u16, u8, u16, Vec<u8>)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+/// MyVived (Phase 4): outgoing voice frames `(seq, flags, channel, adpcm_bytes)` audio -> net.
+pub static VOICE_OUT: std::sync::Mutex<std::collections::VecDeque<(u16, u8, u16, Vec<u8>)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+/// MyVived (Phase 4): remote player ids currently speaking (published by the audio mixer for HUD/tags).
+pub static VOICE_TALKING: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 pub static OBJECTS_OUT: std::sync::Mutex<Vec<(u32, [f32; 3], u8)>> = std::sync::Mutex::new(Vec::new());
 pub static OBJECTS_IN: std::sync::Mutex<Vec<(u32, [f32; 3], u8)>> = std::sync::Mutex::new(Vec::new());
 pub static AMBIENT_KILLS_OUT: std::sync::Mutex<Vec<(u16, u8)>> = std::sync::Mutex::new(Vec::new());

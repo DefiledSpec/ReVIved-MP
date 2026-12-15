@@ -34,6 +34,9 @@ pub enum PluginEffect {
     BroadcastRpc { plugin: String, channel: String, payload: Vec<u8>, except: Option<u8> },
     ActionTo { target: u8, action: u8, payload: Vec<u8> },
     StateChanged { scope: u8, target: u16, key: String, value: Vec<u8> },
+    SetVoiceRange { target: u8, range_m: f64 },
+    SetRadioChannel { target: u8, channel: u16 },
+    SetVoiceMuted { target: u8, muted: bool },
 }
 
 struct CommandEntry {
@@ -879,6 +882,39 @@ fn build_player_table(lua: &mlua::Lua, player_id: u8, plugin_name: &str, shared:
                     action: client_action::SET_MODEL,
                     payload: bytes,
                 });
+                Ok(())
+            })?,
+        )?;
+    }
+
+    // Phase 4: voice controls (range, radio channel, mute)
+    {
+        let sh = Arc::clone(&shared);
+        tbl.set(
+            "setVoiceRange",
+            lua.create_function(move |_, (_self, range_m): (Value, f64)| {
+                let range_m = if range_m.is_finite() { range_m.clamp(1.0, 200.0) } else { 25.0 };
+                sh.lock().unwrap().outbox.push(PluginEffect::SetVoiceRange { target: player_id, range_m });
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let sh = Arc::clone(&shared);
+        tbl.set(
+            "setRadioChannel",
+            lua.create_function(move |_, (_self, channel): (Value, u16)| {
+                sh.lock().unwrap().outbox.push(PluginEffect::SetRadioChannel { target: player_id, channel });
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let sh = Arc::clone(&shared);
+        tbl.set(
+            "setVoiceMuted",
+            lua.create_function(move |_, (_self, muted): (Value, bool)| {
+                sh.lock().unwrap().outbox.push(PluginEffect::SetVoiceMuted { target: player_id, muted });
                 Ok(())
             })?,
         )?;

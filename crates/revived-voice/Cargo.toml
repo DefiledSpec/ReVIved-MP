@@ -1,0 +1,9 @@
+[package]
+name = "revived-voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Pure-Rust wideband voice codec, jitter buffer, VAD, and 3D stereo spatializer for MyVived"
+
+[dependencies]
