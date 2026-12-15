@@ -196,7 +196,7 @@ fn run(log: impl Fn(String)) {
             }
         }
 
-        // Handle emergency Shift+Esc focus release from WndProc hook.
+        // Handle emergency Shift+Esc focus release from WndProc hook or WebView2 IPC.
         if input::take_emergency_release() {
             if interactive {
                 interactive = false;
@@ -205,9 +205,14 @@ fn run(log: impl Fn(String)) {
                     SetForegroundWindow(owner);
                 }
             }
-            for (_, (wv, vis)) in &views {
+            for (plugin, (wv, vis)) in &mut views {
                 if *vis {
+                    *vis = false;
+                    let _ = wv.set_visible(false);
                     let _ = wv.evaluate_script("window.dispatchEvent(new MessageEvent('message', { data: { type: '__escape' } }));");
+                    if let Ok(mut q) = crate::game::UI_MESSAGES_IN.lock() {
+                        q.push((plugin.clone(), "close".into(), b"{}".to_vec()));
+                    }
                 }
             }
         }
@@ -264,6 +269,10 @@ fn run(log: impl Fn(String)) {
                         })
                         .with_ipc_handler(move |req| {
                             if let Some((channel, payload)) = parse_ipc_envelope(req.body()) {
+                                if channel == "__escape" {
+                                    input::trigger_emergency_release();
+                                    return;
+                                }
                                 if let Ok(mut q) = crate::game::UI_MESSAGES_IN.lock() {
                                     if q.len() < 128 {
                                         q.push((p_ipc.clone(), channel, payload));

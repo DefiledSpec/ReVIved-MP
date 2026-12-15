@@ -10,7 +10,9 @@ use revived_resources::http::SyncedBundle;
 pub const STRICT_CSP: &str = "default-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; font-src 'self' data:; media-src 'self' data:; frame-src 'none'; object-src 'none';";
 
 /// Bootstrap JS injected before any plugin script executes.
-/// Exposes `window.revived.post(channel, payload)` which posts to `window.ipc.postMessage`.
+/// - Exposes `window.revived.post(channel, payload)` which posts to `window.ipc.postMessage`.
+/// - Disables the browser right-click context menu.
+/// - Wires `Shift+Escape` as an always-on emergency focus escape back to the game.
 pub const BOOTSTRAP_JS: &str = r#"
 (function() {
   if (window.revived) return;
@@ -20,6 +22,13 @@ pub const BOOTSTRAP_JS: &str = r#"
       window.ipc.postMessage(JSON.stringify({ channel: channel, data: data === undefined ? null : data }));
     }
   });
+  window.addEventListener('contextmenu', function(e) { e.preventDefault(); }, true);
+  window.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && e.shiftKey) {
+      e.preventDefault();
+      window.revived.post('__escape', null);
+    }
+  }, true);
 })();
 "#;
 
@@ -90,11 +99,14 @@ fn forbidden() -> AssetResponse {
     AssetResponse { status: 403, content_type: "text/plain", body: b"forbidden".to_vec() }
 }
 
-/// Parses `nui://<plugin>/<path>` or `http(s)://nui.localhost/<plugin>/<path>`, stripping query/fragment.
+/// Parses `nui://localhost/<plugin>/<path>`, `nui://<plugin>/<path>`, or
+/// `http(s)://nui.localhost/<plugin>/<path>`, stripping query/fragment.
 pub fn split_nui_uri(uri: &str) -> Option<(&str, &str)> {
     let rest = uri
         .strip_prefix("http://nui.localhost/")
         .or_else(|| uri.strip_prefix("https://nui.localhost/"))
+        .or_else(|| uri.strip_prefix("nui://localhost/"))
+        .or_else(|| uri.strip_prefix("nui://nui.localhost/"))
         .or_else(|| uri.strip_prefix("nui://"))?;
     let no_frag = rest.split('#').next().unwrap_or(rest);
     let no_query = no_frag.split('?').next().unwrap_or(no_frag);
@@ -184,6 +196,11 @@ mod tests {
         assert_eq!(html.status, 200);
         assert_eq!(html.content_type, "text/html; charset=utf-8");
         assert_eq!(html.body, b"<h1>Hi</h1>");
+
+        // Windows wry reverts `http://nui.localhost/shop/ui/index.html` to `nui://localhost/shop/ui/index.html`
+        let wry_win = router.resolve("nui://localhost/shop/ui/index.html");
+        assert_eq!(wry_win.status, 200);
+        assert_eq!(wry_win.body, b"<h1>Hi</h1>");
 
         let js = router.resolve("nui://shop/ui/app.js?v=1#top");
         assert_eq!(js.status, 200);

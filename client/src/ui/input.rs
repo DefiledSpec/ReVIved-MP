@@ -69,6 +69,12 @@ pub fn take_emergency_release() -> bool {
     EMERGENCY_RELEASED.swap(false, Ordering::AcqRel)
 }
 
+/// Triggers an immediate focus release (called by WebView2's `Shift+Esc` handler).
+pub fn trigger_emergency_release() {
+    release_all();
+    EMERGENCY_RELEASED.store(true, Ordering::Release);
+}
+
 /// Pure decision helper used by the Win32 `WndProc` hook (unit-testable on any OS).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MsgAction {

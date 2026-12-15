@@ -178,7 +178,7 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         std::thread::sleep(Duration::from_millis(10));
     };
     mem::set_base(base);
-    let dedicated = cfg.puppets && std::env::var("REVIVED_DEDICATED").as_deref() == Ok("1");
+    let dedicated = cfg.puppets && std::env::var("REVIVED_DEDICATED").as_deref() != Ok("0");
     let mut dedicated_ready = false;
     if dedicated {
         if let Some(path) = std::env::var_os("REVIVED_PRESETS") {
