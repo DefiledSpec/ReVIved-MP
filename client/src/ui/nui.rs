@@ -23,10 +23,10 @@ use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumWindows, GetClassNameW, GetClientRect,
     GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsWindowVisible, PeekMessageW, RegisterClassExW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, TranslateMessage, GWL_EXSTYLE, GW_OWNER, MSG, PM_REMOVE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    IsWindowVisible, LoadCursorW, PeekMessageW, RegisterClassExW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, TranslateMessage, GWL_EXSTYLE, GW_OWNER, IDC_ARROW, MSG, PM_REMOVE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use wry::{http, Rect as WryRect, WebView, WebViewBuilder};
 
@@ -129,6 +129,7 @@ fn run(log: impl Fn(String)) {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
         lpfnWndProc: Some(nui_wndproc),
         hInstance: inst,
+        hCursor: unsafe { LoadCursorW(std::ptr::null_mut(), IDC_ARROW) },
         lpszClassName: class.as_ptr(),
         ..unsafe { std::mem::zeroed() }
     };
@@ -146,9 +147,11 @@ fn run(log: impl Fn(String)) {
     };
 
     if input::hook::install(owner) {
-        log("nui: WndProc input focus gate installed".into());
+        let iat = input::hook::install_iat_hooks();
+        log(format!("nui: WndProc input focus gate installed ({iat} user32 IAT hooks)"));
     } else {
-        log("nui: WndProc hook failed; falling back to pass-through input".into());
+        let iat = input::hook::install_iat_hooks();
+        log(format!("nui: WndProc hook failed; installed {iat} user32 IAT hooks"));
     }
 
     let title = wide("ReVIved NUI");
@@ -181,6 +184,7 @@ fn run(log: impl Fn(String)) {
     let mut last_rect = (0i32, 0i32, 0i32, 0i32);
     let mut visible_window = false;
     let mut interactive = false;
+    let mut focus_plugin: Option<String> = None;
 
     loop {
         if unsafe { IsWindow(owner) } == 0 {
@@ -301,13 +305,16 @@ fn run(log: impl Fn(String)) {
                 UiCommand::SetFocus { plugin, keyboard, cursor } => {
                     let want = keyboard || cursor;
                     input::set_focus(if want { Some(plugin.as_str()) } else { None }, keyboard, cursor);
+                    focus_plugin = want.then_some(plugin.clone());
                     if interactive != want {
                         interactive = want;
                         set_click_through(hwnd, !want);
                         if want {
-                            unsafe { SetForegroundWindow(hwnd) };
-                            if let Some((wv, _)) = views.get(&plugin) {
-                                let _ = wv.focus();
+                            if visible_window {
+                                unsafe { SetForegroundWindow(hwnd) };
+                                if let Some((wv, _)) = views.get(&plugin) {
+                                    let _ = wv.focus();
+                                }
                             }
                         } else {
                             unsafe { SetForegroundWindow(owner) };
@@ -351,18 +358,16 @@ fn run(log: impl Fn(String)) {
             let h = (rc.bottom - rc.top).max(16);
             let cur = (pt.x, pt.y, w, h);
             if cur != last_rect || !visible_window {
+                let newly_shown = !visible_window;
                 last_rect = cur;
                 visible_window = true;
+                let flags = if interactive && newly_shown {
+                    SWP_NOZORDER | SWP_SHOWWINDOW
+                } else {
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW
+                };
                 unsafe {
-                    SetWindowPos(
-                        hwnd,
-                        std::ptr::null_mut(),
-                        pt.x,
-                        pt.y,
-                        w,
-                        h,
-                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                    );
+                    SetWindowPos(hwnd, std::ptr::null_mut(), pt.x, pt.y, w, h, flags);
                 }
                 let bounds = WryRect {
                     position: wry::dpi::LogicalPosition::new(0, 0).into(),
@@ -370,6 +375,14 @@ fn run(log: impl Fn(String)) {
                 };
                 for (wv, _) in views.values() {
                     let _ = wv.set_bounds(bounds);
+                }
+                if interactive && newly_shown {
+                    unsafe { SetForegroundWindow(hwnd) };
+                    if let Some(p) = focus_plugin.as_deref() {
+                        if let Some((wv, _)) = views.get(p) {
+                            let _ = wv.focus();
+                        }
+                    }
                 }
             }
         } else if visible_window {

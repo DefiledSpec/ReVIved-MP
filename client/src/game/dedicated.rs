@@ -2490,12 +2490,13 @@ impl World {
         );
         drop(view);
         drop(roster);
-        // A137: the trainer carries out what the menu (or a test command) asked, every tick.
+        // MyVived (Phase 2): sync server resources, run built-in ClientActions and tick sandboxed client plugins
+        // before `trainer_tick` so queued `MenuAction`s execute on the same frame.
+        self.plugin_tick(local, local_ok, peers);
+        // A137: the trainer carries out what the menu, plugins (or a test command) asked, every tick.
         if local_ok {
             self.trainer_tick(local, peers);
         }
-        // MyVived (Phase 2): sync server resources, run built-in ClientActions and tick sandboxed client plugins.
-        self.plugin_tick(local, local_ok, peers);
         let marks: Vec<super::blips::BlipPeer<'_>> = peers
             .iter()
             .map(|p| super::blips::BlipPeer {

@@ -24,6 +24,9 @@ extern "system" {
 }
 
 const N_FREEZE_ENTITY_POSITION: u64 = 0x294E_68AB_8261_0485;
+const N_GET_PED_ARMOUR: u64 = 0x6FC6_758E_4241_EB7C;
+const N_GET_PED_ARMOUR_IN_SLOT: u64 = 0x8A0D_0444_46E8_FB87;
+const N_GET_PED_MAX_ARMOUR_IN_SLOT: u64 = 0x9B2B_5774_6024_69A3;
 const N_SET_PED_ARMOUR_IN_SLOT: u64 = 0xC335_7AF4_A6E5_DEC9;
 
 pub(super) struct PluginRuntime {
@@ -216,26 +219,61 @@ impl World {
                     }
                 }
             }
-            ParsedClientAction::Heal => self.menu.actions.push(MenuAction::Heal),
+            ParsedClientAction::Heal => {
+                self.menu.actions.push(MenuAction::Heal);
+                self.trainer.log.push("plugin action: heal".into());
+            }
             ParsedClientAction::GiveArmor(amount) => {
-                if let Some(f) = self.native(N_SET_PED_ARMOUR_IN_SLOT) {
+                let n_set = self.native(N_SET_PED_ARMOUR_IN_SLOT);
+                let n_get = self.native(N_GET_PED_ARMOUR);
+                let n_max = self.native(N_GET_PED_MAX_ARMOUR_IN_SLOT);
+                let n_get_slot = self.native(N_GET_PED_ARMOUR_IN_SLOT);
+                if let Some(f) = n_set {
                     unsafe {
                         let me = Handle(engine::script_handle(local));
+                        let before = n_get.map(|g| cmd::invoke(g, Args::new().handle(me), 1).i32()).unwrap_or(-1);
+                        let mut maxes = [0i32; 4];
+                        let mut before_slots = [0i32; 4];
+                        for s in 0..4i32 {
+                            if let Some(m) = n_max {
+                                maxes[s as usize] = cmd::invoke(m, Args::new().handle(me).i32(s), 1).i32();
+                            }
+                            if let Some(gs) = n_get_slot {
+                                before_slots[s as usize] = cmd::invoke(gs, Args::new().handle(me).i32(s), 1).i32();
+                            }
+                        }
+                        // Set slot 0 first; if the ped uses another armor slot with max > 0 (or armor stayed unchanged),
+                        // apply to every active slot so armor always registers regardless of slot index.
                         cmd::invoke(f, Args::new().handle(me).i32(0).i32(i32::from(amount)), 0);
+                        let mut after = n_get.map(|g| cmd::invoke(g, Args::new().handle(me), 1).i32()).unwrap_or(-1);
+                        if after <= before {
+                            for s in 1..4i32 {
+                                if maxes[s as usize] > 0 || s == 1 {
+                                    cmd::invoke(f, Args::new().handle(me).i32(s).i32(i32::from(amount)), 0);
+                                }
+                            }
+                            after = n_get.map(|g| cmd::invoke(g, Args::new().handle(me), 1).i32()).unwrap_or(-1);
+                        }
+                        self.trainer.log.push(format!(
+                            "plugin action: giveArmor({amount}) before={before} after={after} max_slots={maxes:?} before_slots={before_slots:?}"
+                        ));
                     }
                 } else {
                     self.menu.actions.push(MenuAction::Armor);
+                    self.trainer.log.push(format!("plugin action: giveArmor({amount}) fallback->MenuAction::Armor"));
                 }
             }
             ParsedClientAction::SpawnVehicle(model) => {
                 let h = parse_model_hash(&model);
                 if h != 0 {
                     self.menu.actions.push(MenuAction::Spawn(h));
+                    self.trainer.log.push(format!("plugin action: spawnVehicle({model} -> 0x{h:08x})"));
                 }
             }
             ParsedClientAction::SetWanted(0) => {
                 self.menu.actions.push(MenuAction::NeverWanted(true));
                 self.menu.actions.push(MenuAction::NeverWanted(false));
+                self.trainer.log.push("plugin action: setWanted(0)".into());
             }
             ParsedClientAction::SetWanted(_) => {}
             ParsedClientAction::Freeze(on) => {
@@ -291,8 +329,12 @@ impl World {
                 }
             }
         }
-        // Keep plugin log ring drained so it never grows unbounded.
-        let _ = self.plugin_rt.host.drain_logs();
+        // Forward client plugin logs into the trainer/menu log ring (capped per tick).
+        for line in self.plugin_rt.host.drain_logs().into_iter().take(8) {
+            if self.trainer.log.len() < 32 {
+                self.trainer.log.push(format!("plugin: {line}"));
+            }
+        }
     }
 
     fn exec_safe_native(&mut self, local: usize, call: &SafeNativeCall) {
